@@ -9,7 +9,6 @@ import time
 from urllib.parse import parse_qs, quote, urlparse
 from js import Object, Response, fetch
 from pyodide.ffi import to_js
-from workers import WorkerEntrypoint
 
 PLANS = {
     "individual": {"name_ar": "باقة الحماية الشخصية (Individual)", "price_usd": 150, "price_egp": 3500, "days": 365},
@@ -475,14 +474,13 @@ async def parse_form(request) -> dict:
     parsed = parse_qs(raw, keep_blank_values=True)
     return {k: v[0] if v else "" for k, v in parsed.items()}
 
-class Default(WorkerEntrypoint):
-    async def fetch(self, request):
+async def on_fetch(request, env):
         try:
             parsed_url = urlparse(str(request.url))
             path = parsed_url.path
             query = {k: v[0] if v else "" for k, v in parse_qs(parsed_url.query).items()}
             method = str(request.method).upper()
-            secret = get_secret_key(self.env)
+            secret = get_secret_key(env)
             cur_lang = detect_lang(request, query.get("lang"))
 
             if path == "/api/status":
@@ -528,7 +526,7 @@ class Default(WorkerEntrypoint):
                     return redirect_response("/dashboard")
                 error = query.get("error", "")
                 err_html = f'<div class="alert-error">{html.escape(error)}</div>' if error else ""
-                merchant_wallet = get_env_var(self.env, "MERCHANT_WALLET", "")
+                merchant_wallet = get_env_var(env, "MERCHANT_WALLET", "")
                 wallet_info = (
                     f'<div class="wallet-notice">💳 <strong>رقم المحفظة الإلكترونية المعتمد للتحويل:</strong> <span style="font-family:monospace; font-size:1.05rem;">{html.escape(merchant_wallet)}</span><br>يرجى تحويل قيمة الباقة ثم إدخال رقم العملية أدناه للتفعيل الفوري.</div>'
                     if merchant_wallet
@@ -605,7 +603,7 @@ class Default(WorkerEntrypoint):
                 clean_plan = plan_key if plan_key in PLANS else "individual"
                 clean_type = "individual" if clean_plan == "individual" else "company"
 
-                db = getattr(self.env, "DB", None)
+                db = getattr(env, "DB", None)
                 if db is None:
                     return redirect_response("/register?error=" + quote("قاعدة البيانات السحابية D1 غير مربوطة بعد"))
 
@@ -681,8 +679,8 @@ class Default(WorkerEntrypoint):
                 form = await parse_form(request)
                 clean_id = form.get("identifier", "").strip().lower()
                 password = form.get("password", "")
-                admin_user = get_env_var(self.env, "ADMIN_USER", "admin").lower()
-                admin_pass = get_env_var(self.env, "ADMIN_PASS", "Horus@2026")
+                admin_user = get_env_var(env, "ADMIN_USER", "admin").lower()
+                admin_pass = get_env_var(env, "ADMIN_PASS", "Horus@2026")
 
                 role = None
                 display_name = ""
@@ -690,7 +688,7 @@ class Default(WorkerEntrypoint):
                     role = "super_admin"
                     display_name = "المدير العام"
                 else:
-                    db = getattr(self.env, "DB", None)
+                    db = getattr(env, "DB", None)
                     if db is not None:
                         await ensure_db(db)
                         row = to_py_obj(await db.prepare("SELECT account_type, name, password_hash FROM accounts WHERE email = ?").bind(clean_id).first())
@@ -737,7 +735,7 @@ class Default(WorkerEntrypoint):
             if path == "/forgot-password" and method == "POST":
                 form = await parse_form(request)
                 clean_email = form.get("email", "").strip().lower()
-                db = getattr(self.env, "DB", None)
+                db = getattr(env, "DB", None)
                 if db is None:
                     return redirect_response("/forgot-password?error=" + quote("قاعدة البيانات غير مربوطة بعد"))
 
@@ -749,7 +747,7 @@ class Default(WorkerEntrypoint):
                     await db.prepare("UPDATE accounts SET reset_token = ?, reset_expires = ? WHERE id = ?").bind(reset_token, expires, row["id"]).run()
                     base_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
                     reset_link = f"{base_url}/reset-password?token={reset_token}"
-                    await send_recovery_email(self.env, clean_email, row["name"], reset_link)
+                    await send_recovery_email(env, clean_email, row["name"], reset_link)
 
                 return redirect_response(
                     "/forgot-password?msg=" + quote("إذا كان البريد مسجلاً لدينا فقد تم إرسال رسالة استرجاع الحساب إليه الآن")
@@ -785,7 +783,7 @@ class Default(WorkerEntrypoint):
                 form = await parse_form(request)
                 token_val = form.get("token", "").strip()
                 new_pw = form.get("new_password", "").strip()
-                db = getattr(self.env, "DB", None)
+                db = getattr(env, "DB", None)
                 if db is None:
                     return redirect_response("/login?error=" + quote("خطأ في قاعدة البيانات"))
 
@@ -820,7 +818,7 @@ class Default(WorkerEntrypoint):
                     target_url = form.get("target_url", "").strip()
                     try:
                         score, summary, details_html = await run_security_audit(target_url)
-                        db = getattr(self.env, "DB", None)
+                        db = getattr(env, "DB", None)
                         if db is not None:
                             await ensure_db(db)
                             await db.prepare(
@@ -857,7 +855,7 @@ class Default(WorkerEntrypoint):
                 scans_rows_html = '<tr><td colspan="3" style="color:#94a3b8;">لا توجد عمليات فحص مسجلة بعد.</td></tr>'
                 admin_section_html = ""
 
-                db = getattr(self.env, "DB", None)
+                db = getattr(env, "DB", None)
                 if db is not None:
                     await ensure_db(db)
                     if user["role"] == "super_admin":
