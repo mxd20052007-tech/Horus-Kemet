@@ -6,7 +6,9 @@ import secrets
 import string
 import time
 from urllib.parse import urlparse
-import httpx
+import json
+from js import fetch, Object
+from pyodide.ffi import to_js
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from workers import asgi
@@ -163,13 +165,13 @@ async def send_recovery_email(request: Request, to_email: str, name: str, reset_
         <p style="font-size: 12px; color: #94a3b8;">هذا الرابط صالح لمدة ساعة واحدة فقط.</p>
     </div>
     """
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(
-            "https://resend.com",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"from": from_email, "to": [to_email], "subject": "استعادة حسابك في Horus Kemet", "html": html_body},
-        )
-        return resp.status_code in (200, 201)
+    opts = to_js({
+        "method": "POST",
+        "headers": {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        "body": json.dumps({"from": from_email, "to": [to_email], "subject": "استعادة حسابك في Horus Kemet", "html": html_body}),
+    }, dict_converter=Object.fromEntries)
+    resp = await fetch("https://resend.com", opts)
+    return int(resp.status) in (200, 201)
 
 async def run_security_audit(raw_url: str) -> tuple[int, str, str]:
     cleaned = raw_url.strip()
@@ -179,11 +181,14 @@ async def run_security_audit(raw_url: str) -> tuple[int, str, str]:
     if not parsed.netloc or "." not in parsed.netloc:
         raise ValueError("رابط الموقع غير صالح")
 
-    async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
-        resp = await client.get(cleaned, headers={"User-Agent": "HorusKemet-CloudShield/1.0"})
-
+    opts = to_js({
+        "method": "GET",
+        "headers": {"User-Agent": "HorusKemet-CloudShield/1.0"},
+        "redirect": "follow",
+    }, dict_converter=Object.fromEntries)
+    resp = await fetch(cleaned, opts)
     final_url = str(resp.url)
-    headers = {k.lower(): v for k, v in resp.headers.items()}
+    headers = {str(k).lower(): str(v) for k, v in resp.headers.entries()}
     score = 0
     checks = []
 
